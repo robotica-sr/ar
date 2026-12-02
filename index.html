@@ -58,27 +58,27 @@ const t="160",e={LEFT:0,MIDDLE:1,RIGHT:2,ROTATE:0,DOLLY:1,PAN:2},n={ROTATE:0,PAN
 let quien = '';   // el objeto del último suceso
 
 // Cuando la cámara vea el código QR «Hola»
-M.alQR("Hola", async (q) => {
+M.alQR("Hola", async (q, M) => {
   quien = q;
   M.forma("placa", 'HOLA', "#fdd835", 0, 0.7, 0);
 });
 
 // Cuando la cámara vea la marca 0
-M.alMarca(0, async (q) => {
+M.alMarca(0, async (q, M) => {
   quien = q;
   await M.nota("do", 0.3);
   M.mensaje('Marca 0: un planeta', 2);
 });
 
 // Cuando la cámara vea la marca 1
-M.alMarca(1, async (q) => {
+M.alMarca(1, async (q, M) => {
   quien = q;
   await M.nota("sol", 0.3);
   M.mensaje('Marca 1: una pirámide', 2);
 });
 
 // Cuando la cámara vea el código QR «biblioteca»
-M.alQR("biblioteca", async (q) => {
+M.alQR("biblioteca", async (q, M) => {
   quien = q;
   M.forma("esfera", 'planeta', "#1e88e5", 0, 0.7, 0);
 });
@@ -11640,7 +11640,9 @@ const RVMotor = (() => {
         const id = clase + '|' + clave + '|' + i;
         if (ocupados.has(id) || E.parado || !E.enMarcha) return;    // el mismo suceso no se pisa a sí mismo
         ocupados.add(id);
-        Promise.resolve().then(() => fn(clave)).catch((e) => { if (!(e instanceof Parada)) fallo = fallo || e; }).finally(() => ocupados.delete(id));
+        // en los sucesos de una marca o de un código QR, lo que se crea dentro aparece sobre esa marca o ese código
+        const propio = RA && clase === 'marca' ? enAncla(Number(clave)) : RA && clase === 'qr' ? enAncla(claveQR(clave)) : undefined;
+        Promise.resolve().then(() => fn(clave, propio)).catch((e) => { if (!(e instanceof Parada)) fallo = fallo || e; }).finally(() => ocupados.delete(id));
       });
     }
     let arrastre = null;
@@ -11774,6 +11776,14 @@ const RVMotor = (() => {
         }
       }
       raVisibles(ahora);
+    }
+    // Las mismas órdenes, pero «crear» y «crear texto» cuelgan el objeto de esa marca o ese código QR
+    function enAncla(id) {
+      const m = Object.create(M);
+      const pasar = (n) => { const o = objetos.get(nombreDe(n)); if (o) ancla(id).add(o.malla); };
+      m.forma = (tipo, n, ...r) => { M.forma(tipo, n, ...r); pasar(n); };
+      m.texto = (n, ...r) => { M.texto(n, ...r); pasar(n); };
+      return m;
     }
     function raVisibles(ahora) { RA.anclas.forEach((a) => { if (a.hay && ahora - a.visto > 450) a.hay = false; a.g.visible = a.hay; }); }
     async function raEmpezar(marca, cm, escala) {
