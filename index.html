@@ -2075,7 +2075,7 @@ window.RVMotor = RVMotor;
   async function empezar() { if (vuelta) { motor.parar(); await vuelta; } vuelta = correr(); }
   $('empezar').onclick = async () => {
     // el iPhone y el iPad piden permiso para leer el giro del aparato, y solo lo dan si se pide al pulsar un botón
-    if (/M.alrededor(/.test(codigo) && window.DeviceOrientationEvent && typeof DeviceOrientationEvent.requestPermission === 'function') {
+    if (codigo.indexOf('M.alrededor(') >= 0 && window.DeviceOrientationEvent && typeof DeviceOrientationEvent.requestPermission === 'function') {
       try { await DeviceOrientationEvent.requestPermission(); } catch (e) { /* sin permiso: se podrá mirar arrastrando el dedo */ }
     }
     $('portada').hidden = true; empezar();
