@@ -1721,7 +1721,21 @@ const RVMotor = (() => {
       if (fondo === 'camara' && !RA) await raEmpezar(null, 10, 10);
       if (!GIRO) {
         GIRO = { fondo, datos: null, q: null, rumbo0: null, e: new THREE.Euler(), q0: new THREE.Quaternion(), q1: new THREE.Quaternion(-Math.sqrt(0.5), 0, 0, Math.sqrt(0.5)),
-          pantalla: () => (window.screen && window.screen.orientation ? window.screen.orientation.angle : window.orientation) || 0 };
+          // Cuánto está girada la pantalla respecto al aparato. No vale fiarse solo del navegador: en el iPad «screen.orientation»
+          // cuenta desde apaisado y los sensores desde vertical, y salía todo tumbado 90°. Se deduce de la gravedad (qué borde
+          // del aparato queda arriba) y de si la página está apaisada; si no está claro, lo que diga el navegador.
+          pantalla: () => {
+            const api = (typeof window.orientation === 'number' ? window.orientation : (window.screen && window.screen.orientation ? window.screen.orientation.angle : 0)) || 0;
+            const d = GIRO.datos;
+            if (!d) return api;
+            const b = d.beta * Math.PI / 180, g = d.gamma * Math.PI / 180;
+            const ux = -Math.cos(b) * Math.sin(g), uy = Math.sin(b);          // hacia dónde queda «arriba» visto desde el aparato
+            const apaisada = window.innerWidth > window.innerHeight;
+            if (apaisada && Math.abs(ux) > 0.5 && Math.abs(ux) > Math.abs(uy)) GIRO.ang = ux > 0 ? 90 : -90;
+            else if (!apaisada && Math.abs(uy) > 0.5 && Math.abs(uy) > Math.abs(ux)) GIRO.ang = uy > 0 ? 0 : 180;
+            else if (GIRO.ang == null) GIRO.ang = api;
+            return GIRO.ang;
+          } };
         window.addEventListener('deviceorientation', alOrientar);
       }
       GIRO.fondo = fondo;
