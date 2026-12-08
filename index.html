@@ -465,6 +465,35 @@ const RVMotor = (() => {
       rayo.set(tmpA, tmpB);
       return quienRayo();
     }
+
+    // Una mano sencilla en cada mando (un guante): los dedos apuntan hacia donde señala el rayo y se cierran al apretar
+    function xrMano(lado) {
+      const g = new THREE.Group(), izq = lado === 'left' ? -1 : 1;
+      const piel = new THREE.MeshStandardMaterial({ color: 0xf2f4f8, roughness: 0.75 }), borde = new THREE.MeshStandardMaterial({ color: 0xffc23a, roughness: 0.6 });
+      const pieza = (geo, mat, x, y, z) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); return m; };
+      g.add(pieza(new THREE.BoxGeometry(0.085, 0.028, 0.095), piel, 0, 0, 0.06));                 // la palma
+      g.add(pieza(new THREE.BoxGeometry(0.075, 0.03, 0.03), borde, 0, 0, 0.12));                   // el puño del guante
+      const dedos = [];
+      [-0.03, -0.01, 0.01, 0.03].forEach((x, i) => {
+        const d = new THREE.Group(); d.position.set(x * 1.0, 0, 0.013);
+        const largo = [0.07, 0.08, 0.075, 0.06][izq > 0 ? i : 3 - i];
+        d.add(pieza(new THREE.CapsuleGeometry(0.0085, largo, 3, 8).rotateX(Math.PI / 2), piel, 0, 0, -largo / 2 - 0.005));
+        g.add(d); dedos.push(d);
+      });
+      const pulgar = new THREE.Group(); pulgar.position.set(-0.045 * izq, 0, 0.07); pulgar.rotation.y = 0.9 * izq;
+      pulgar.add(pieza(new THREE.CapsuleGeometry(0.0095, 0.045, 3, 8).rotateX(Math.PI / 2), piel, 0, 0, -0.03));
+      g.add(pulgar);
+      g.userData = { dedos, pulgar, indice: izq > 0 ? 0 : 3, izq, cierre: 0, gatillo: 0 };
+      return g;
+    }
+    function xrManoCuadro(c, cierre, gatillo, dt) {
+      const m = c.userData.mano;
+      if (!m) return;
+      const u = m.userData, k = Math.min(1, dt * 18);
+      u.cierre += (cierre - u.cierre) * k; u.gatillo += (gatillo - u.gatillo) * k;
+      u.dedos.forEach((d, i) => { d.rotation.x = -1.35 * (i === u.indice ? Math.max(u.cierre * 0.6, u.gatillo) : u.cierre); });
+      u.pulgar.rotation.x = -0.6 * u.cierre;
+    }
     async function gafasPuede() {
       try { return !!(navigator.xr && !RA && !GIRO && await navigator.xr.isSessionSupported('immersive-vr')); } catch (e) { return false; }
     }
@@ -485,6 +514,9 @@ const RVMotor = (() => {
         c.addEventListener('selectstart', alGatillo); c.userData.alGatillo = alGatillo;
         const alAgarrar = () => { const q = xrApunta(c); if (q) coger(objetos.get(q.nombre), c); }, alAbrir = () => { dejar(c); };
         c.addEventListener('squeezestart', alAgarrar); c.addEventListener('squeezeend', alAbrir); c.userData.alAgarrar = alAgarrar; c.userData.alAbrir = alAbrir;
+        const alConectar = (e) => { const lado = e.data && e.data.handedness; c.userData.lado = lado; if (c.userData.mano) c.remove(c.userData.mano); if (lado === 'left' || lado === 'right') { c.userData.mano = xrMano(lado); c.add(c.userData.mano); } };
+        const alDesconectar = () => { if (c.userData.mano) { c.remove(c.userData.mano); c.userData.mano = null; } };
+        c.addEventListener('connected', alConectar); c.addEventListener('disconnected', alDesconectar); c.userData.alConectar = alConectar; c.userData.alDesconectar = alDesconectar;
         yo.add(c); XR.mandos.push(c);
       }
       sesion.addEventListener('end', gafasFin);
@@ -493,7 +525,7 @@ const RVMotor = (() => {
     }
     function gafasFin() {
       if (!XR) return;
-      XR.mandos.forEach((c) => { dejar(c); c.removeEventListener('selectstart', c.userData.alGatillo); c.removeEventListener('squeezestart', c.userData.alAgarrar); c.removeEventListener('squeezeend', c.userData.alAbrir); if (c.userData.linea) { c.userData.linea.geometry.dispose(); c.userData.linea.material.dispose(); c.remove(c.userData.linea); } yo.remove(c); });
+      XR.mandos.forEach((c) => { dejar(c); c.removeEventListener('selectstart', c.userData.alGatillo); c.removeEventListener('squeezestart', c.userData.alAgarrar); c.removeEventListener('squeezeend', c.userData.alAbrir); c.removeEventListener('connected', c.userData.alConectar); c.removeEventListener('disconnected', c.userData.alDesconectar); if (c.userData.mano) { c.userData.mano.traverse((x) => { if (x.geometry) x.geometry.dispose(); }); c.remove(c.userData.mano); c.userData.mano = null; } if (c.userData.linea) { c.userData.linea.geometry.dispose(); c.userData.linea.material.dispose(); c.remove(c.userData.linea); } yo.remove(c); });
       XR = null;
       renderer.xr.enabled = false;
       cam.position.set(0, 1.6, 0); cam.rotation.set(0, 0, 0);
@@ -510,6 +542,8 @@ const RVMotor = (() => {
         if (!g) continue;
         const ejes = g.axes.length >= 4 ? [g.axes[2], g.axes[3]] : [g.axes[0] || 0, g.axes[1] || 0];
         const mano = f.handedness === 'left' ? 'left' : 'right';
+        const cm = XR.mandos.find((c) => c.userData.lado === f.handedness);
+        if (cm) xrManoCuadro(cm, g.buttons[1] ? g.buttons[1].value : 0, g.buttons[0] ? g.buttons[0].value : 0, dt);
         if (mano === 'left') {
           // caminar hacia donde se mira (solo en horizontal)
           if (Math.hypot(ejes[0], ejes[1]) > 0.2) {
@@ -991,7 +1025,7 @@ const RVMotor = (() => {
             if (gravedad > 0) { const d = vy0 * vy0 + 2 * gravedad * h; f = d >= 0 ? Math.min(1, Math.max(0, (vy0 + Math.sqrt(d)) / gravedad / dt)) : 1; }
             o.tCaida = (o.tSuelta || 0) + f * dt;
             p.y = base + sup;
-            if (o.rebote > 0 && Math.abs(o.vel.y) * o.rebote > 0.6) { o.vel.y = -o.vel.y * o.rebote; o.tSuelta = o.tCaida; }
+            if (o.rebote > 0 && Math.abs(o.vel.y) * o.rebote > 0.6) { o.vel.y = -o.vel.y * o.rebote; o.vel.x *= 0.8; o.vel.z *= 0.8; o.tSuelta = o.tCaida; }
             else { o.cae = false; o.vel.set(0, 0, 0); lanzar('suelo', o.nombre); }
           } else o.tSuelta = (o.tSuelta || 0) + dt;
           if (p.y < -500) { o.cae = false; o.vel.set(0, 0, 0); }
@@ -1267,6 +1301,13 @@ const RVMotor = (() => {
       loQueMiro() { return mirando || ''; },
       miPos(eje) { return red(eje === 'x' ? yo.position.x : eje === 'y' ? yo.position.y : -yo.position.z, 3); },
       // yo
+      // pasar a otro mundo: solo en la página publicada, donde cada escena es una carpeta de la misma web
+      async irMundo(n) {
+        comprobar();
+        const nombre = String(n == null ? '' : n).trim();
+        if (opciones.mundo) { await opciones.mundo(nombre, enGafas()); return; }
+        M.mensaje(nombre ? 'Aquí pasarías al mundo «' + nombre + '» (funciona en la página publicada)' : 'Aquí volverías a la lista de mundos (funciona en la página publicada)', 4);
+      },
       llevarme(x, y, z) { if (!RA || GIRO) yo.position.set(num(x), num(y), -num(z)); },
       mirarHacia(n) { if (RA) return; const p = ob(n).malla.position; cam.getWorldPosition(tmpA); giroY = Math.atan2(-(p.x - tmpA.x), -(p.z - tmpA.z)); giroX = Math.atan2(p.y - tmpA.y, Math.hypot(p.x - tmpA.x, p.z - tmpA.z)); },
       // mensajes, marcador, sonido y voz
@@ -1441,6 +1482,16 @@ window.RVMotor = RVMotor;
       modelo: async (archivo) => { if (!modelos.has(archivo)) throw new Error('no está en la página'); return modelos.get(archivo); },
       // el reconocedor de manos no va dentro de la página (pesa 18 MB): está al lado, en la carpeta «manos»
       manos: () => RVMotor.manosMediaPipe('manos/'),
+      // «pasar al mundo…»: cada mundo es una carpeta de la misma web; el nombre de la carpeta sale del título, sin tildes ni espacios
+      mundo: (nombre, enGafas) => {
+        let limpio = '';
+        const t = nombre.normalize('NFD').toLowerCase();
+        for (let i = 0; i < t.length; i++) { const c = t[i]; if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c === '_' || c === '-' || c === ' ') limpio += c; }
+        const carpeta = limpio.split(' ').filter((x) => x).join('-');
+        try { if (enGafas) sessionStorage.setItem('mecaGafas', '1'); else sessionStorage.removeItem('mecaGafas'); } catch (e) { /* sin memoria */ }
+        location.href = nombre && carpeta ? '../' + carpeta + '/index.html' : '../index.html';
+        return new Promise(() => {});      // esta escena ya no sigue
+      },
       alGafas: (dentro) => { $('gafas').textContent = dentro ? 'Salir de las gafas' : 'Entrar en las gafas'; } });
     // gafas de realidad virtual: los botones solo salen si el navegador puede (el de las gafas, con la página en https)
     ($('programa').textContent.indexOf('M.ra(') < 0 && $('programa').textContent.indexOf('M.alrededor(') < 0 ? motor.gafasPuede() : Promise.resolve(false)).then((si) => { $('gafas').hidden = $('empezargafas').hidden = $('ayudagafas').hidden = !si; });
@@ -1492,6 +1543,10 @@ window.RVMotor = RVMotor;
   $('otra').onclick = empezar;
   const aGafas = async () => { try { await motor.gafasEntrar(); } catch (e) { fallo('No se ha podido entrar en las gafas: ' + (e && e.message ? e.message : e)); } };
   $('gafas').onclick = () => { if (motor.enGafas()) motor.gafasSalir(); else aGafas(); };
+  // si se viene de otro mundo con las gafas puestas, el navegador de las gafas deja seguir dentro sin volver a pulsar
+  let venia = false;
+  try { venia = sessionStorage.getItem('mecaGafas') === '1'; sessionStorage.removeItem('mecaGafas'); } catch (e) { /* nada */ }
+  if (venia && navigator.xr && navigator.xr.addEventListener) navigator.xr.addEventListener('sessiongranted', () => { $('portada').hidden = true; $('portada').classList.add('sobre'); empezar(); aGafas(); });
   $('empezargafas').onclick = () => { $('portada').hidden = true; $('portada').classList.add('sobre'); empezar(); aGafas(); };
   // botones de la pantalla (móvil y tableta)
   document.querySelectorAll('[data-tecla]').forEach((b) => {
