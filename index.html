@@ -70,7 +70,7 @@ window.__carga = function (pct, texto, hasta) {
   // mientras llega la parte siguiente, la barra sigue avanzando despacio hacia donde acabará esa parte, sin alcanzarla
   if (hasta > pct) yo.reloj = setInterval(function () { pon(yo.v + (hasta - 1 - yo.v) * 0.04); }, 250);
 };
-__carga(3, 'Descargando: el motor 3D…', 77);</script>
+__carga(3, 'Descargando: el motor 3D…', 75);</script>
 <!-- three.js (licencia MIT). Copyright © 2010-2023 three.js authors -->
 <script type="text/plain" id="three">/**
  * @license
@@ -103,7 +103,8 @@ M.alSuelo("bola", async (q) => {
 });
 
 // Al empezar la escena
-M.suelo("luna");
+await M.menuMundos("todo");
+M.mundo("bosque");
 puntos = 0;
 M.marcador("puntos", 0);
 M.forma("cubo", 'mesa', "#e53935", -1, 0.4, 2.2);
@@ -117,7 +118,7 @@ M.tamano('bola', 0.3, 0.3, 0.3);
 M.cogible('bola', true);
 M.mensaje('Coge la bola y suéltala sobre la caja azul', 6);
 </script>
-<script>__carga(77, "Descargando: la escena…", 86)</script>
+<script>__carga(75, "Descargando: la escena…", 86)</script>
 <script>/* MecaBlocks — motor de las escenas 3D (placa «Gafas RV»).
  * Dibuja en 3D lo que programa el alumno. Hoy se ve en el ordenador (vista previa: se mira arrastrando el ratón
  * y se camina con las flechas o WASD). Está hecho con three.js, que ya trae WebXR: la misma escena se podrá ver
@@ -139,7 +140,7 @@ const RVMotor = (() => {
   };
   const SUELOS = {
     hierba: ['#5fa64a', '#57993f'], baldosas: ['#d9dde5', '#c2c8d3'], arena: ['#e3cf9c', '#d9c38a'],
-    agua: ['#3f8fd0', '#3a84c2'], cuadricula: ['#f4f6fa', '#9aa5b8'], madera: ['#b98a55', '#a67845'], luna: ['#9a9aa0', '#8a8a90'],
+    agua: ['#3f8fd0', '#3a84c2'], nieve: ['#f6f9fc', '#e3ebf3'], cuadricula: ['#f4f6fa', '#9aa5b8'], madera: ['#b98a55', '#a67845'], luna: ['#9a9aa0', '#8a8a90'],
   };
   const NOTAS = { do: 261.63, re: 293.66, mi: 329.63, fa: 349.23, sol: 392.0, la: 440.0, si: 493.88, do2: 523.25 };
   const MAX_OBJETOS = 3000;
@@ -368,7 +369,7 @@ const RVMotor = (() => {
       while (x && !x.userData.nombre) x = x.parent;
       return x ? x.userData.nombre : null;
     }
-    const sucesos = { mirar: new Map(), tocar: new Map(), suelo: new Map(), boton: new Map(), marca: new Map(), qr: new Map(), dedo: new Map(), gesto: new Map(), soltar: new Map(), coger: new Map(), dejar: new Map(), choque: [] };
+    const sucesos = { mirar: new Map(), tocar: new Map(), suelo: new Map(), boton: new Map(), marca: new Map(), qr: new Map(), dedo: new Map(), gesto: new Map(), soltar: new Map(), coger: new Map(), dejar: new Map(), mundo: new Map(), choque: [] };
     const ocupados = new Set();
     let fallo = null;
     function lanzar(clase, clave, extra) {
@@ -381,6 +382,194 @@ const RVMotor = (() => {
         const propio = RA && clase === 'marca' ? enAncla(Number(clave)) : RA && clase === 'qr' ? enAncla(claveQR(clave)) : undefined;
         Promise.resolve().then(() => fn(clave, propio)).catch((e) => { if (!(e instanceof Parada)) fallo = fallo || e; }).finally(() => ocupados.delete(id));
       });
+    }
+
+    // ── mundos ya hechos: cielo, suelo y un decorado alrededor, para programar encima ──
+    // El decorado es paisaje: no tiene nombre, no se toca y no cuenta como objeto. Deja libre un claro en el centro
+    // (unos 7 m alrededor del punto de partida) para lo que ponga el programa. Siempre sale igual (azar con semilla).
+    let decorado = null;
+    function quitarDecorado() {
+      if (!decorado) return;
+      decorado.traverse((x) => { if (x.geometry) x.geometry.dispose(); if (x.material) { if (x.material.map) x.material.map.dispose(); x.material.dispose(); } });
+      scene.remove(decorado); decorado = null;
+    }
+    const MUNDOS = ['bosque', 'desierto', 'ciudad', 'luna', 'mar', 'nieve'];
+    function mundoHecho(tipo) {
+      quitarDecorado();
+      if (!MUNDOS.includes(tipo)) return;
+      const g = decorado = new THREE.Group();
+      let s = 20261208;
+      const azar = () => { s = (s * 16807) % 2147483647; return s / 2147483647; };
+      const mat = (c, extra) => new THREE.MeshLambertMaterial(Object.assign({ color: c }, extra || {}));
+      const m4 = new THREE.Matrix4(), q4 = new THREE.Quaternion(), e4 = new THREE.Vector3(), p4 = new THREE.Vector3(), eu = new THREE.Euler();
+      // muchas copias de una misma pieza en un solo dibujo (para que vaya fluido en las gafas)
+      const copias = (geo, material, lista) => {
+        const im = new THREE.InstancedMesh(geo, material, lista.length);
+        lista.forEach((c, i) => { eu.set(c.rx || 0, c.ry || 0, c.rz || 0); q4.setFromEuler(eu); p4.set(c.x, c.y, c.z); e4.set(c.sx, c.sy, c.sz); im.setMatrixAt(i, m4.compose(p4, q4, e4)); });
+        im.instanceMatrix.needsUpdate = true; g.add(im); return im;
+      };
+      // puntos repartidos en un anillo (de rMin a rMax metros del centro)
+      const anillo = (n, rMin, rMax) => { const out = []; for (let i = 0; i < n; i++) { const a = azar() * Math.PI * 2, r = rMin + (rMax - rMin) * Math.sqrt(azar()); out.push({ x: Math.cos(a) * r, z: Math.sin(a) * r, k: azar(), k2: azar() }); } return out; };
+      const montes = (n, color, r, altoMin, altoMax) => copias(new THREE.ConeGeometry(1, 1, 7), mat(color), anillo(n, r, r * 1.15).map((p) => { const h = altoMin + (altoMax - altoMin) * p.k; return { x: p.x, y: h / 2 - 0.5, z: p.z, sx: h * (0.7 + p.k2 * 0.6), sy: h, sz: h * (0.7 + p.k2 * 0.6), ry: p.k * 6 }; }));
+      if (tipo === 'bosque') {
+        cielo('dia'); ponerSuelo('hierba');
+        const pts = anillo(150, 7, 60);
+        copias(new THREE.CylinderGeometry(0.16, 0.22, 1, 7), mat(0x7a5230), pts.map((p) => { const h = 1.2 + p.k * 1.6; return { x: p.x, y: h / 2, z: p.z, sx: 1, sy: h, sz: 1 }; }));
+        copias(new THREE.ConeGeometry(1, 1, 8), mat(0x2f7d32), pts.map((p) => { const h = 1.2 + p.k * 1.6, c = 2.2 + p.k2 * 2.4; return { x: p.x, y: h + c / 2 - 0.2, z: p.z, sx: 0.9 + p.k2 * 0.7, sy: c, sz: 0.9 + p.k2 * 0.7 }; }));
+        copias(new THREE.ConeGeometry(1, 1, 8), mat(0x3f9a45), pts.map((p) => { const h = 1.2 + p.k * 1.6, c = 2.2 + p.k2 * 2.4; return { x: p.x, y: h + c * 0.95, z: p.z, sx: 0.6 + p.k2 * 0.45, sy: c * 0.7, sz: 0.6 + p.k2 * 0.45 }; }));
+        copias(new THREE.DodecahedronGeometry(1, 0), mat(0x8d9399), anillo(40, 6, 50).map((p) => ({ x: p.x, y: 0.1, z: p.z, sx: 0.25 + p.k * 0.6, sy: 0.2 + p.k2 * 0.4, sz: 0.25 + p.k2 * 0.6, ry: p.k * 6 })));
+        copias(new THREE.SphereGeometry(1, 8, 6), mat(0x4caf50), anillo(60, 6, 45).map((p) => ({ x: p.x, y: 0.2, z: p.z, sx: 0.4 + p.k * 0.5, sy: 0.3 + p.k2 * 0.3, sz: 0.4 + p.k * 0.5 })));
+        montes(26, 0x5d7f6a, 150, 30, 70);
+      } else if (tipo === 'desierto') {
+        cielo('atardecer'); ponerSuelo('arena');
+        copias(new THREE.SphereGeometry(1, 16, 8), mat(0xe0c98f), anillo(34, 18, 120).map((p) => ({ x: p.x, y: -0.4, z: p.z, sx: 8 + p.k * 16, sy: 1.2 + p.k2 * 2.6, sz: 6 + p.k2 * 14, ry: p.k * 3 })));
+        const cactus = anillo(38, 7, 55);
+        copias(new THREE.CapsuleGeometry(0.22, 1, 4, 8), mat(0x3e8e41), cactus.map((p) => { const h = 1.4 + p.k * 1.8; return { x: p.x, y: h / 2 + 0.1, z: p.z, sx: 1, sy: h, sz: 1 }; }));
+        copias(new THREE.CapsuleGeometry(0.13, 0.6, 4, 8), mat(0x3e8e41), cactus.filter((p) => p.k2 > 0.35).map((p) => { const h = 1.4 + p.k * 1.8; return { x: p.x + 0.42, y: h * 0.75, z: p.z, sx: 1, sy: 1, sz: 1 }; }));
+        copias(new THREE.CapsuleGeometry(0.13, 0.5, 4, 8), mat(0x3e8e41), cactus.filter((p) => p.k2 > 0.6).map((p) => { const h = 1.4 + p.k * 1.8; return { x: p.x - 0.42, y: h * 0.6, z: p.z, sx: 1, sy: 1, sz: 1 }; }));
+        copias(new THREE.DodecahedronGeometry(1, 0), mat(0xb08b5b), anillo(55, 6, 70).map((p) => ({ x: p.x, y: 0.1, z: p.z, sx: 0.3 + p.k * 1.1, sy: 0.25 + p.k2 * 0.8, sz: 0.3 + p.k2 * 1.1, ry: p.k * 6 })));
+        montes(18, 0xc58f5a, 160, 25, 60);
+      } else if (tipo === 'ciudad') {
+        cielo('dia'); ponerSuelo('baldosas');
+        const colores = [0x90a4ae, 0xb0bec5, 0x78909c, 0xcfd8dc, 0xa1887f, 0x8d99ae];
+        const cas = [];
+        for (let ix = -6; ix <= 6; ix++) for (let iz = -6; iz <= 6; iz++) {
+          if (Math.abs(ix) <= 1 && Math.abs(iz) <= 1) continue;                    // la plaza del centro queda libre
+          const k = azar(), k2 = azar(), lejos = Math.max(Math.abs(ix), Math.abs(iz));
+          cas.push({ x: ix * 12, z: iz * 12, w: 6 + k * 3, d: 6 + k2 * 3, h: 5 + k * 10 + lejos * (2 + k2 * 5), c: Math.floor(azar() * colores.length) });
+        }
+        colores.forEach((c, i) => { const l = cas.filter((b) => b.c === i); if (l.length) copias(new THREE.BoxGeometry(1, 1, 1), mat(c), l.map((b) => ({ x: b.x, y: b.h / 2, z: b.z, sx: b.w, sy: b.h, sz: b.d }))); });
+        // ventanas: franjas oscuras en las cuatro caras
+        const ven = [];
+        cas.forEach((b) => { for (let y = 2; y < b.h - 1; y += 3) ven.push({ x: b.x, y, z: b.z, sx: b.w + 0.06, sy: 1.1, sz: b.d + 0.06 }); });
+        copias(new THREE.BoxGeometry(1, 1, 1), mat(0x37474f), ven);
+        // farolas y árboles de la plaza
+        const far = []; for (let i = 0; i < 8; i++) { const a = i * Math.PI / 4 + 0.39; far.push({ x: Math.cos(a) * 9, z: Math.sin(a) * 9 }); }
+        copias(new THREE.CylinderGeometry(0.06, 0.08, 1, 6), mat(0x455a64), far.map((p) => ({ x: p.x, y: 1.75, z: p.z, sx: 1, sy: 3.5, sz: 1 })));
+        copias(new THREE.SphereGeometry(0.22, 8, 6), new THREE.MeshBasicMaterial({ color: 0xfff3c4 }), far.map((p) => ({ x: p.x, y: 3.6, z: p.z, sx: 1, sy: 1, sz: 1 })));
+      } else if (tipo === 'luna') {
+        cielo('espacio'); ponerSuelo('luna');
+        copias(new THREE.TorusGeometry(1, 0.16, 6, 20), mat(0x77777d), anillo(46, 7, 90).map((p) => { const r = 1 + p.k * 5; return { x: p.x, y: 0.02, z: p.z, sx: r, sy: r, sz: 0.5 + p.k2, rx: Math.PI / 2 }; }));
+        copias(new THREE.DodecahedronGeometry(1, 0), mat(0x8e8e94), anillo(80, 6, 80).map((p) => ({ x: p.x, y: 0.08, z: p.z, sx: 0.2 + p.k * 0.9, sy: 0.15 + p.k2 * 0.6, sz: 0.2 + p.k2 * 0.9, ry: p.k * 6 })));
+        montes(20, 0x6f6f76, 170, 15, 45);
+        const tierra = new THREE.Mesh(new THREE.SphereGeometry(28, 24, 16), new THREE.MeshBasicMaterial({ color: 0x3f7fd6 })); tierra.position.set(-160, 190, -330); g.add(tierra);
+        const casquete = new THREE.Mesh(new THREE.SphereGeometry(9, 12, 8), new THREE.MeshBasicMaterial({ color: 0xffffff })); casquete.position.set(-160, 211, -330); g.add(casquete);     // el hielo del polo
+      } else if (tipo === 'mar') {
+        cielo(null, '#0d5a8a'); ponerSuelo('arena'); scene.fog = new THREE.Fog(0x0d5a8a, 3, 38); hemi.intensity = 1.9;
+        copias(new THREE.ConeGeometry(0.12, 1, 5), mat(0x2e9a58), anillo(170, 6, 34).map((p) => { const h = 0.8 + p.k * 2.6; return { x: p.x, y: h / 2, z: p.z, sx: 1, sy: h, sz: 1, rz: (p.k2 - 0.5) * 0.3 }; }));
+        [0xff7043, 0xec407a, 0xffca28, 0xab47bc].forEach((c) => copias(new THREE.SphereGeometry(1, 8, 6), mat(c), anillo(16, 6, 30).map((p) => ({ x: p.x, y: 0.25, z: p.z, sx: 0.3 + p.k * 0.6, sy: 0.3 + p.k2 * 0.5, sz: 0.3 + p.k * 0.6 }))));
+        copias(new THREE.DodecahedronGeometry(1, 0), mat(0x5f6f78), anillo(45, 6, 34).map((p) => ({ x: p.x, y: 0.2, z: p.z, sx: 0.4 + p.k * 1.4, sy: 0.3 + p.k2, sz: 0.4 + p.k2 * 1.4, ry: p.k * 6 })));
+        copias(new THREE.SphereGeometry(1, 8, 6), mat(0xffffff, { transparent: true, opacity: 0.35 }), anillo(90, 3, 30).map((p) => ({ x: p.x, y: 0.5 + p.k * 7, z: p.z, sx: 0.04 + p.k2 * 0.07, sy: 0.04 + p.k2 * 0.07, sz: 0.04 + p.k2 * 0.07 })));
+      } else if (tipo === 'nieve') {
+        cielo('niebla'); scene.fog = new THREE.Fog(0xe9eef3, 25, 190); ponerSuelo('nieve');
+        const pts = anillo(110, 7, 65);
+        copias(new THREE.CylinderGeometry(0.14, 0.2, 1, 7), mat(0x6d4c41), pts.map((p) => ({ x: p.x, y: 0.5, z: p.z, sx: 1, sy: 1, sz: 1 })));
+        copias(new THREE.ConeGeometry(1, 1, 8), mat(0x2e6b4f), pts.map((p) => { const c = 2.6 + p.k * 2.6; return { x: p.x, y: 0.8 + c / 2, z: p.z, sx: 1 + p.k2 * 0.6, sy: c, sz: 1 + p.k2 * 0.6 }; }));
+        copias(new THREE.ConeGeometry(1, 1, 8), mat(0xffffff), pts.map((p) => { const c = 2.6 + p.k * 2.6; return { x: p.x, y: 0.8 + c * 0.82, z: p.z, sx: 0.42 + p.k2 * 0.25, sy: c * 0.42, sz: 0.42 + p.k2 * 0.25 }; }));
+        copias(new THREE.SphereGeometry(1, 10, 6), mat(0xffffff), anillo(40, 6, 60).map((p) => ({ x: p.x, y: -0.2, z: p.z, sx: 1 + p.k * 3, sy: 0.5 + p.k2 * 0.8, sz: 1 + p.k2 * 3 })));
+        montes(22, 0xdfe6ee, 150, 40, 90);
+      }
+      scene.add(g);
+    }
+    // Una foto de 360° (equirrectangular, el doble de ancha que de alta) como cielo: el archivo sale de la biblioteca
+    async function cieloFoto(archivo) {
+      const datos = await opciones.modelo(String(archivo));
+      const blob = new Blob([datos]);
+      const img = await (window.createImageBitmap ? createImageBitmap(blob) : new Promise((ok, mal) => { const i = new Image(), u = URL.createObjectURL(blob); i.onload = () => { URL.revokeObjectURL(u); ok(i); }; i.onerror = () => { URL.revokeObjectURL(u); mal(new Error('no es una imagen')); }; i.src = u; }));
+      const w = Math.min(4096, img.width), h = Math.round(w * img.height / img.width);          // como mucho 4096 de ancho: más pesa demasiado en las gafas
+      const c = lienzo(w, h); c.getContext('2d').drawImage(img, 0, 0, w, h);
+      if (img.close) img.close();
+      const t = new THREE.CanvasTexture(c);
+      t.mapping = THREE.EquirectangularReflectionMapping; t.colorSpace = THREE.SRGBColorSpace;
+      if (scene.background && scene.background.dispose) scene.background.dispose();
+      scene.background = t; scene.fog = null;
+      if (estrellas) { scene.remove(estrellas); estrellas.geometry.dispose(); estrellas = null; }
+    }
+
+    // ── menú para elegir mundo: un desplegable en la pantalla y, dentro de las gafas, un panel flotante ──
+    // Paisajes: los mundos ya hechos y las fotos de 360° de la biblioteca (cambian al instante, lo del programa sigue).
+    // Mundos publicados: las otras escenas de la misma web (se salta a su página).
+    const MUNDO_NOMBRE = { bosque: 'Bosque', desierto: 'Desierto', ciudad: 'Ciudad', luna: 'La Luna', mar: 'Fondo del mar', nieve: 'Paisaje nevado' };
+    let MENU = null, mundoActual = '';
+    const sinExt = (a) => { const i = String(a).lastIndexOf('.'); return i > 0 ? String(a).slice(0, i) : String(a); };
+    function ponMundoActual(n) { if (n === mundoActual) return; mundoActual = n; if (E.enMarcha) lanzar('mundo', '*'); if (MENU && MENU.sel) MENU.sel.value = ''; }
+    function menuQuitar() {
+      if (!MENU) return;
+      if (MENU.sel && MENU.sel.parentNode) MENU.sel.parentNode.removeChild(MENU.sel);
+      menuPanel(false);
+      MENU = null;
+    }
+    async function menuElegir(it) {
+      menuPanel(false);
+      try {
+        if (it.tipo === 'paisaje') { mundoHecho(it.valor); ponMundoActual(it.valor); }
+        else if (it.tipo === 'foto') { quitarDecorado(); await cieloFoto(it.valor); ponerSuelo('ninguno'); E.haySuelo = true; ponMundoActual(sinExt(it.valor)); }      // sin dibujo de suelo, pero las cosas no caen sin fin
+        else if (it.tipo === 'web') await M.irMundo(it.valor);
+      } catch (e) { if (!(e instanceof Parada)) fallo = fallo || new Error('No se ha podido cambiar de mundo: ' + ((e && e.message) || e)); }
+    }
+    async function menuCrear(cual) {
+      menuQuitar();
+      const items = [];
+      if (cual !== 'web') {
+        MUNDOS.forEach((m) => items.push({ tipo: 'paisaje', valor: m, texto: MUNDO_NOMBRE[m] }));
+        let fotos = [];
+        try { fotos = opciones.fotos ? await opciones.fotos() : []; } catch (e) { fotos = []; }
+        fotos.slice(0, 8).forEach((f) => items.push({ tipo: 'foto', valor: f, texto: 'Foto: ' + sinExt(f) }));
+      }
+      if (cual !== 'paisajes') {
+        let web = [];
+        try { web = opciones.mundosWeb ? await opciones.mundosWeb() : []; } catch (e) { web = []; }
+        web.slice(0, 12).forEach((w) => items.push({ tipo: 'web', valor: w.titulo, texto: 'Ir a: ' + w.titulo }));
+      }
+      comprobar();
+      // en la pantalla: un desplegable arriba, en el centro
+      const sel = document.createElement('select');
+      sel.className = 'rv-menu-mundos'; sel.setAttribute('aria-label', 'Elegir mundo');
+      sel.style.cssText = 'position:absolute;left:50%;top:10px;transform:translateX(-50%);z-index:5;max-width:70%;font:600 14px system-ui,sans-serif;padding:8px 12px;border-radius:10px;border:1px solid rgba(255,255,255,.4);background:rgba(20,33,58,.85);color:#fff';
+      const o0 = document.createElement('option'); o0.value = ''; o0.textContent = items.length ? 'Elegir mundo…' : 'No hay mundos que elegir'; sel.appendChild(o0);
+      items.forEach((it, i) => { const o = document.createElement('option'); o.value = String(i); o.textContent = it.texto; sel.appendChild(o); });
+      sel.addEventListener('change', () => { const it = items[Number(sel.value)]; sel.value = ''; el.focus(); if (it) menuElegir(it); });
+      ['pointerdown', 'keydown', 'wheel'].forEach((t) => sel.addEventListener(t, (e) => e.stopPropagation()));
+      if (getComputedStyle(host).position === 'static') host.style.position = 'relative';
+      host.appendChild(sel);
+      MENU = { items, sel, panel: null, botones: [] };
+      if (enGafas() && items.length) M.mensaje('Pulsa la palanca del mando para elegir mundo', 5);
+    }
+    // el panel de las gafas: aparece delante de ti, a 1,4 m, al pulsar la palanca; se elige con el rayo y el gatillo
+    function menuPanel(abrir) {
+      if (!MENU) return;
+      if (MENU.panel) { MENU.panel.traverse((x) => { if (x.geometry) x.geometry.dispose(); if (x.material) { if (x.material.map) x.material.map.dispose(); x.material.dispose(); } }); scene.remove(MENU.panel); MENU.panel = null; MENU.botones = []; }
+      if (!abrir || !MENU.items.length) return;
+      if (msg) { quitarSprite(msg); msg = null; msgHasta = 0; }       // el aviso no tapa el panel
+      const g = new THREE.Group(), n = MENU.items.length, cols = n > 8 ? 2 : 1, filas = Math.ceil(n / cols), bw = 0.62, bh = 0.11, sep = 0.025;
+      const ancho = cols * bw + (cols + 1) * sep, alto = filas * bh + (filas + 1) * sep + 0.13;
+      const fondo = new THREE.Mesh(new THREE.PlaneGeometry(ancho, alto), new THREE.MeshBasicMaterial({ color: 0x14213a, transparent: true, opacity: 0.92 })); fondo.position.z = -0.01; g.add(fondo);
+      const rotulo = (texto, w, h, activo, titulo) => {
+        const c = lienzo(Math.round(w * 800), Math.round(h * 800)), k = c.getContext('2d');
+        if (!titulo) { k.fillStyle = activo ? '#FFC23A' : '#24375F'; k.fillRect(0, 0, c.width, c.height); }
+        k.fillStyle = titulo ? '#FFC23A' : (activo ? '#14213A' : '#ffffff'); k.font = '700 ' + Math.round(c.height * (titulo ? 0.62 : 0.46)) + 'px Lexend, Arial, sans-serif'; k.textAlign = 'center'; k.textBaseline = 'middle';
+        let t = texto; while (t.length > 4 && k.measureText(t).width > c.width * 0.92) t = t.slice(0, -2); if (t !== texto) t = t.trim() + '…';
+        k.fillText(t, c.width / 2, c.height / 2 + 2);
+        return new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: texDe(c), transparent: !!titulo }));
+      };
+      const tit = rotulo('Elegir mundo', ancho - 2 * sep, 0.09, false, true); tit.position.set(0, alto / 2 - 0.075, 0); g.add(tit);
+      MENU.items.forEach((it, i) => {
+        const col = Math.floor(i / filas), fila = i % filas;
+        const b = rotulo(it.texto, bw, bh, (it.tipo === 'paisaje' && it.valor === mundoActual) || (it.tipo === 'foto' && sinExt(it.valor) === mundoActual));
+        b.position.set(-ancho / 2 + sep + bw / 2 + col * (bw + sep), alto / 2 - 0.13 - sep - bh / 2 - fila * (bh + sep), 0);
+        b.userData.item = it; g.add(b); MENU.botones.push(b);
+      });
+      cam.getWorldPosition(tmpA); cam.getWorldDirection(tmpB); tmpB.y = 0; if (tmpB.lengthSq() < 1e-6) tmpB.set(0, 0, -1); tmpB.normalize();
+      g.position.copy(tmpA).addScaledVector(tmpB, 1.4); g.position.y = Math.max(0.9, tmpA.y - 0.1);
+      g.lookAt(tmpA.x, g.position.y, tmpA.z);
+      scene.add(g); MENU.panel = g;
+    }
+    function menuApunta(c) {          // ¿qué botón del panel señala este mando?
+      if (!MENU || !MENU.panel) return null;
+      tmpA.setFromMatrixPosition(c.matrixWorld); tmpB.set(0, 0, -1).transformDirection(c.matrixWorld);
+      rayo.set(tmpA, tmpB);
+      const h = rayo.intersectObjects(MENU.botones, false)[0];
+      return h ? { boton: h.object, dist: h.distance } : null;
     }
 
     // ── coger, soltar y lanzar con la mano; apoyar unas cosas sobre otras ──
@@ -510,7 +699,7 @@ const RVMotor = (() => {
         const geo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 0, -1)]);
         const linea = new THREE.Line(geo, new THREE.LineBasicMaterial({ color: 0xffc23a, transparent: true, opacity: 0.85 }));
         linea.scale.z = 4; c.add(linea); c.userData.linea = linea;
-        const alGatillo = () => { const q = xrApunta(c); if (q && E.enMarcha) lanzar('tocar', q.nombre); };
+        const alGatillo = () => { const mb = menuApunta(c); if (mb) { menuElegir(mb.boton.userData.item); return; } const q = xrApunta(c); if (q && E.enMarcha) lanzar('tocar', q.nombre); };
         c.addEventListener('selectstart', alGatillo); c.userData.alGatillo = alGatillo;
         const alAgarrar = () => { const q = xrApunta(c); if (q) coger(objetos.get(q.nombre), c); }, alAbrir = () => { dejar(c); };
         c.addEventListener('squeezestart', alAgarrar); c.addEventListener('squeezeend', alAbrir); c.userData.alAgarrar = alAgarrar; c.userData.alAbrir = alAbrir;
@@ -526,6 +715,7 @@ const RVMotor = (() => {
     function gafasFin() {
       if (!XR) return;
       XR.mandos.forEach((c) => { dejar(c); c.removeEventListener('selectstart', c.userData.alGatillo); c.removeEventListener('squeezestart', c.userData.alAgarrar); c.removeEventListener('squeezeend', c.userData.alAbrir); c.removeEventListener('connected', c.userData.alConectar); c.removeEventListener('disconnected', c.userData.alDesconectar); if (c.userData.mano) { c.userData.mano.traverse((x) => { if (x.geometry) x.geometry.dispose(); }); c.remove(c.userData.mano); c.userData.mano = null; } if (c.userData.linea) { c.userData.linea.geometry.dispose(); c.userData.linea.material.dispose(); c.remove(c.userData.linea); } yo.remove(c); });
+      menuPanel(false);
       XR = null;
       renderer.xr.enabled = false;
       cam.position.set(0, 1.6, 0); cam.rotation.set(0, 0, 0);
@@ -536,7 +726,8 @@ const RVMotor = (() => {
     const XR_BOTON = { right: { 4: 'A', 5: 'B' }, left: { 4: '1', 5: '2' } };
     function xrCuadro(dt) {
       // el rayo de cada mando llega hasta lo que señala
-      XR.mandos.forEach((c) => { c.userData.linea.visible = !COGIDO.some((x) => x.fuente === c); if (!c.visible) return; const q = xrApunta(c); c.userData.linea.scale.z = q ? Math.max(0.05, q.dist) : 4; c.userData.linea.material.opacity = q ? 1 : 0.5; });
+      XR.mandos.forEach((c) => { c.userData.linea.visible = !COGIDO.some((x) => x.fuente === c); if (!c.visible) return; const mb = menuApunta(c); const q = mb || xrApunta(c); c.userData.linea.scale.z = q ? Math.max(0.05, q.dist) : 4; c.userData.linea.material.opacity = q ? 1 : 0.5; c.userData.sobre = mb ? mb.boton : null; });
+      if (MENU && MENU.panel) MENU.botones.forEach((b) => { const s = XR.mandos.some((c) => c.userData.sobre === b) ? 1.06 : 1; b.scale.set(s, s, 1); });
       for (const f of XR.sesion.inputSources) {
         const g = f.gamepad;
         if (!g) continue;
@@ -557,6 +748,10 @@ const RVMotor = (() => {
         } else if (Math.abs(ejes[0]) > 0.6) {
           if (!XR.saltoGiro) { giroY -= Math.sign(ejes[0]) * Math.PI / 6; XR.saltoGiro = true; }     // giros a saltos de 30°: marean menos
         } else if (Math.abs(ejes[0]) < 0.3) XR.saltoGiro = false;
+        // la palanca, pulsada: abre o cierra el menú de mundos (si el programa lo ha puesto)
+        const pal = !!(g.buttons[3] && g.buttons[3].pressed);
+        if (pal && !XR.antes[mano + 'pal'] && MENU) menuPanel(!MENU.panel);
+        XR.antes[mano + 'pal'] = pal;
         Object.keys(XR_BOTON[mano]).forEach((i) => {
           const b = g.buttons[i], clave = mano + i, ahora = !!(b && b.pressed);
           if (ahora && !XR.antes[clave] && E.enMarcha) lanzar('boton', XR_BOTON[mano][i]);
@@ -1136,6 +1331,17 @@ const RVMotor = (() => {
       consola(x) { comprobar(); consola(typeof x === 'number' ? String(red(x, 3)) : String(x)); },
       // escena
       cielo(tipo) { if (conMundo()) cielo(tipo); },
+      // mundos ya hechos y cielos de foto 360°
+      mundo(tipo) { if (conMundo()) { mundoHecho(String(tipo)); ponMundoActual(MUNDOS.includes(String(tipo)) ? String(tipo) : ''); } },
+      async menuMundos(cual) { comprobar(); if (conMundo()) await menuCrear(['paisajes', 'web', 'todo'].includes(cual) ? cual : 'paisajes'); },
+      alMundo(n, fn) { sucesos.mundo.set('*', (sucesos.mundo.get('*') || []).concat(fn)); },
+      mundoActual() { return mundoActual; },
+      async cieloFoto(archivo) {
+        comprobar();
+        if (!conMundo()) return;
+        if (!opciones.modelo) throw new Error('Las fotos de 360° no están disponibles aquí.');
+        try { await cieloFoto(archivo); ponMundoActual(sinExt(archivo)); } catch (e) { if (e && e.aviso) throw new Error(e.aviso); throw new Error('No se ha podido poner la foto «' + archivo + '» como cielo: ' + ((e && e.message) || e) + '. Mira que esté en «Modelos 3D: añadir o quitar».'); }
+      },
       cieloColor(c) { if (conMundo()) cielo('color', c); },
       suelo(tipo) { if (conMundo()) ponerSuelo(tipo); },
       luz(pct) { const k = Math.max(0, Math.min(200, num(pct, 100))) / 100; hemi.intensity = 1.6 * k; sol.intensity = 1.6 * k; },
@@ -1397,8 +1603,8 @@ const RVMotor = (() => {
     function limpiar() {
       [...objetos.keys()].forEach(quitar);
       enlaces.splice(0).forEach((e) => { if (e.malla.parent) e.malla.parent.remove(e.malla); e.malla.material.dispose(); });
-      ['mirar', 'tocar', 'suelo', 'boton', 'marca', 'qr', 'dedo', 'gesto', 'soltar', 'coger', 'dejar'].forEach((c) => sucesos[c].clear());
-      COGIDO = [];
+      ['mirar', 'tocar', 'suelo', 'boton', 'marca', 'qr', 'dedo', 'gesto', 'soltar', 'coger', 'dejar', 'mundo'].forEach((c) => sucesos[c].clear());
+      COGIDO = []; menuQuitar(); mundoActual = '';
       raAcabar();
       ocupados.clear(); marcador.clear(); pintarMarcador();
       quitarSprite(msg); msg = null; msgHasta = 0; fallo = null; mirando = null;
@@ -1406,6 +1612,7 @@ const RVMotor = (() => {
       giroAcabar();
       yo.position.set(0, 0, 0); giroY = 0; giroX = 0;
       hemi.intensity = 1.6; sol.intensity = 1.6;
+      quitarDecorado();
       cielo('dia'); ponerSuelo('cuadricula');
     }
     limpiar();
@@ -1482,6 +1689,9 @@ window.RVMotor = RVMotor;
       modelo: async (archivo) => { if (!modelos.has(archivo)) throw new Error('no está en la página'); return modelos.get(archivo); },
       // el reconocedor de manos no va dentro de la página (pesa 18 MB): está al lado, en la carpeta «manos»
       manos: () => RVMotor.manosMediaPipe('manos/'),
+      // el menú de mundos: las fotos de 360° que van dentro de la página y la lista de mundos de la web (mundos.json, al lado de las carpetas)
+      fotos: async () => Array.from(modelos.keys()).filter((a) => a.toLowerCase().slice(-4) !== '.glb'),
+      mundosWeb: async () => { const r = await fetch('../mundos.json', { cache: 'no-store' }); if (!r.ok) return []; const d = await r.json(); const ruta = location.pathname.split('/'); let aqui = ''; try { aqui = decodeURIComponent(ruta[ruta.length - 2] || ''); } catch (e) { /* nada */ } return (d.mundos || []).filter((m) => m.carpeta !== aqui); },
       // «pasar al mundo…»: cada mundo es una carpeta de la misma web; el nombre de la carpeta sale del título, sin tildes ni espacios
       mundo: (nombre, enGafas) => {
         let limpio = '';
